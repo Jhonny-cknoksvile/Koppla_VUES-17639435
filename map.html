@@ -1,0 +1,844 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Live Player Map</title>
+  <style>
+    /* ── Reset & base ───────────────────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:        #0f1117;
+      --surface:   #1a1d27;
+      --surface2:  #232736;
+      --border:    #2e3248;
+      --text:      #e2e5f0;
+      --muted:     #7a80a0;
+      --accent:    #4f8ef7;
+      --accent2:   #a78bfa;
+      --green:     #34d399;
+      --red:       #f87171;
+      --amber:     #fbbf24;
+      --radius:    10px;
+
+      /* Dimension theme colours */
+      --dim-overworld:  #34d399;
+      --dim-nether:     #f87171;
+      --dim-end:        #a78bfa;
+    }
+
+    body {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100vh;
+      display: grid;
+      grid-template-rows: 52px 1fr;
+      grid-template-columns: 320px 1fr;
+      grid-template-areas:
+        "header header"
+        "sidebar canvas";
+      overflow: hidden;
+    }
+
+    /* ── Header ─────────────────────────────────────────────────────── */
+    header {
+      grid-area: header;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      padding: 0 20px;
+      gap: 16px;
+    }
+    header h1 {
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: .03em;
+      color: var(--text);
+    }
+    .status-dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: var(--muted);
+      flex-shrink: 0;
+      transition: background .4s;
+    }
+    .status-dot.live  { background: var(--green); box-shadow: 0 0 6px var(--green); }
+    .status-dot.error { background: var(--red);   box-shadow: 0 0 6px var(--red); }
+
+    #status-text {
+      font-size: 12px;
+      color: var(--muted);
+      margin-right: auto;
+    }
+
+    /* Server URL config */
+    #url-row { display: flex; align-items: center; gap: 8px; }
+    #url-row label { font-size: 12px; color: var(--muted); white-space: nowrap; }
+    #server-url {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      color: var(--text);
+      font-size: 12px;
+      padding: 4px 8px;
+      width: 260px;
+      outline: none;
+    }
+    #server-url:focus { border-color: var(--accent); }
+
+    /* TPS badge */
+    #tps-badge {
+      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 4px;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    #tps-badge.good   { color: var(--green); border-color: var(--green); }
+    #tps-badge.warn   { color: var(--amber); border-color: var(--amber); }
+    #tps-badge.bad    { color: var(--red);   border-color: var(--red); }
+
+    /* ── Sidebar ─────────────────────────────────────────────────────── */
+    aside {
+      grid-area: sidebar;
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      overflow-y: auto;
+      padding: 14px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    aside h2 {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: .08em;
+      color: var(--muted);
+      padding: 0 4px 6px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    #player-list { display: flex; flex-direction: column; gap: 6px; }
+
+    .player-card {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 10px 12px;
+      cursor: pointer;
+      transition: border-color .15s, background .15s;
+    }
+    .player-card:hover        { border-color: var(--accent); background: #1e2235; }
+    .player-card.selected     { border-color: var(--accent); background: #1a2040; }
+
+    .pc-top {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+    .pc-avatar {
+      width: 28px; height: 28px;
+      border-radius: 4px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      image-rendering: pixelated;
+    }
+    .pc-name {
+      font-size: 13px;
+      font-weight: 600;
+      flex: 1;
+    }
+    .pc-dim {
+      font-size: 10px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-weight: 600;
+      letter-spacing: .04em;
+    }
+    .dim-overworld { background: #0d3325; color: var(--dim-overworld); }
+    .dim-nether    { background: #3d1212; color: var(--dim-nether); }
+    .dim-end       { background: #281d42; color: var(--dim-end); }
+    .dim-unknown   { background: var(--surface); color: var(--muted); }
+
+    .pc-coords {
+      font-size: 11px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+      margin-bottom: 4px;
+    }
+
+    .hp-bar-wrap {
+      background: var(--surface);
+      border-radius: 3px;
+      height: 4px;
+      overflow: hidden;
+    }
+    .hp-bar {
+      height: 100%;
+      border-radius: 3px;
+      transition: width .5s;
+    }
+
+    .pc-gm {
+      font-size: 10px;
+      color: var(--muted);
+      margin-top: 4px;
+      text-transform: capitalize;
+    }
+
+    #empty-state {
+      text-align: center;
+      color: var(--muted);
+      font-size: 13px;
+      padding: 40px 0;
+    }
+
+    /* Dimension filter tabs */
+    #dim-tabs {
+      display: flex;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+    .dim-tab {
+      font-size: 11px;
+      padding: 4px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface2);
+      color: var(--muted);
+      cursor: pointer;
+      transition: all .15s;
+      user-select: none;
+    }
+    .dim-tab.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+    /* ── Canvas area ─────────────────────────────────────────────────── */
+    #canvas-wrap {
+      grid-area: canvas;
+      position: relative;
+      overflow: hidden;
+      background: #0b0e16;
+      cursor: grab;
+    }
+    #canvas-wrap:active { cursor: grabbing; }
+    canvas { display: block; }
+
+    /* Tooltip */
+    #tooltip {
+      position: absolute;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 12px;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity .15s;
+      z-index: 10;
+      white-space: nowrap;
+    }
+    #tooltip.visible { opacity: 1; }
+    #tooltip .tt-name { font-weight: 600; font-size: 13px; margin-bottom: 4px; }
+    #tooltip .tt-row  { color: var(--muted); }
+
+    /* Minimap controls */
+    #controls {
+      position: absolute;
+      bottom: 16px; right: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      z-index: 5;
+    }
+    .ctrl-btn {
+      width: 32px; height: 32px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      color: var(--text);
+      font-size: 16px;
+      cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+      transition: background .15s;
+    }
+    .ctrl-btn:hover { background: var(--surface2); border-color: var(--accent); }
+
+    /* Refresh interval selector */
+    #refresh-wrap {
+      position: absolute;
+      bottom: 16px; left: 14px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      z-index: 5;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    #refresh-wrap select {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      color: var(--text);
+      font-size: 11px;
+      padding: 3px 6px;
+      outline: none;
+      cursor: pointer;
+    }
+
+    /* Grid legend */
+    #grid-legend {
+      position: absolute;
+      top: 10px; left: 10px;
+      font-size: 10px;
+      color: var(--muted);
+      pointer-events: none;
+      z-index: 5;
+    }
+
+    /* Last-updated */
+    #last-updated {
+      position: absolute;
+      top: 10px; right: 14px;
+      font-size: 11px;
+      color: var(--muted);
+      pointer-events: none;
+      z-index: 5;
+    }
+  </style>
+</head>
+<body>
+
+<!-- ── HEADER ────────────────────────────────────────────────────────── -->
+<header>
+  <div class="status-dot" id="status-dot"></div>
+  <h1>Live Player Map</h1>
+  <span id="status-text">Connecting…</span>
+
+  <div id="url-row">
+    <label for="server-url">API&nbsp;URL</label>
+    <input id="server-url" type="text" value="http://localhost:8123" spellcheck="false"
+           placeholder="http://your-server-ip:8123" />
+  </div>
+
+  <div id="tps-badge">TPS –</div>
+</header>
+
+<!-- ── SIDEBAR ────────────────────────────────────────────────────────── -->
+<aside>
+  <h2>Players online</h2>
+
+  <div id="dim-tabs">
+    <div class="dim-tab active" data-dim="all">All</div>
+    <div class="dim-tab" data-dim="minecraft:overworld">Overworld</div>
+    <div class="dim-tab" data-dim="minecraft:the_nether">Nether</div>
+    <div class="dim-tab" data-dim="minecraft:the_end">End</div>
+  </div>
+
+  <div id="player-list">
+    <div id="empty-state">No players online</div>
+  </div>
+</aside>
+
+<!-- ── MAP CANVAS ─────────────────────────────────────────────────────── -->
+<div id="canvas-wrap">
+  <canvas id="map-canvas"></canvas>
+  <div id="tooltip">
+    <div class="tt-name" id="tt-name"></div>
+    <div class="tt-row"  id="tt-coords"></div>
+    <div class="tt-row"  id="tt-dim"></div>
+    <div class="tt-row"  id="tt-hp"></div>
+  </div>
+  <div id="controls">
+    <div class="ctrl-btn" id="btn-zoom-in"  title="Zoom in">+</div>
+    <div class="ctrl-btn" id="btn-zoom-out" title="Zoom out">−</div>
+    <div class="ctrl-btn" id="btn-reset"    title="Reset view">⌖</div>
+  </div>
+  <div id="refresh-wrap">
+    Refresh every
+    <select id="refresh-interval">
+      <option value="1000">1 s</option>
+      <option value="2000" selected>2 s</option>
+      <option value="5000">5 s</option>
+      <option value="10000">10 s</option>
+    </select>
+  </div>
+  <div id="grid-legend"></div>
+  <div id="last-updated"></div>
+</div>
+
+<script>
+// ════════════════════════════════════════════════════════════════════════
+//  State
+// ════════════════════════════════════════════════════════════════════════
+let players = [];
+let filteredPlayers = [];
+let selectedPlayer = null;
+let activeDim = "all";
+let pollInterval = 2000;
+let pollTimer = null;
+
+// Camera / pan / zoom
+let cam = { x: 0, z: 0, scale: 0.08 };  // world→canvas: canvasXY = (world - cam) * scale
+const SCALE_MIN = 0.005;
+const SCALE_MAX = 2.0;
+
+// Drag state
+let drag = { active: false, startX: 0, startZ: 0, camX0: 0, camZ0: 0 };
+
+// Canvas
+const canvas  = document.getElementById("map-canvas");
+const ctx     = canvas.getContext("2d");
+const wrap    = document.getElementById("canvas-wrap");
+
+// Player dot appearance
+const DOT_R   = 7;   // radius in canvas pixels (before zoom)
+const PLAYER_COLORS = [
+  "#4f8ef7","#a78bfa","#34d399","#fbbf24","#f87171",
+  "#38bdf8","#fb923c","#e879f9","#4ade80","#f472b6"
+];
+const playerColorMap = {};
+let colorIdx = 0;
+
+function playerColor(name) {
+  if (!playerColorMap[name]) {
+    playerColorMap[name] = PLAYER_COLORS[colorIdx % PLAYER_COLORS.length];
+    colorIdx++;
+  }
+  return playerColorMap[name];
+}
+
+// ════════════════════════════════════════════════════════════════════════
+//  API polling
+// ════════════════════════════════════════════════════════════════════════
+const statusDot  = document.getElementById("status-dot");
+const statusText = document.getElementById("status-text");
+const tpsBadge   = document.getElementById("tps-badge");
+const lastUpd    = document.getElementById("last-updated");
+
+function getApiBase() {
+  return document.getElementById("server-url").value.replace(/\/+$/, "");
+}
+
+async function fetchPlayers() {
+  const url = getApiBase() + "/players";
+  try {
+    const res = await fetch(url, { cache: "no-store" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const data = await res.json();
+
+    players = data.players || [];
+    const tps = data.tps ?? 20;
+
+    setStatus("live", `${players.length} player${players.length !== 1 ? "s" : ""} online`);
+    updateTps(tps);
+    lastUpd.textContent = "Updated " + new Date().toLocaleTimeString();
+
+    applyFilter();
+    renderSidebar();
+    draw();
+  } catch (e) {
+    setStatus("error", "Cannot reach server – check API URL");
+    console.error("[PlayerMap]", e);
+  }
+}
+
+function setStatus(state, msg) {
+  statusDot.className = "status-dot " + state;
+  statusText.textContent = msg;
+}
+
+function updateTps(tps) {
+  tpsBadge.textContent = "TPS " + tps.toFixed(1);
+  tpsBadge.className = tps >= 18 ? "good" : tps >= 12 ? "warn" : "bad";
+  // Add "tps-badge" back since className was replaced
+  tpsBadge.className = "tps-badge " + tpsBadge.className;
+  // Fix: just set dataset
+  tpsBadge.textContent = "TPS " + tps.toFixed(1);
+  if (tps >= 18)      { tpsBadge.className = ""; tpsBadge.classList.add("tps-badge","good"); }
+  else if (tps >= 12) { tpsBadge.className = ""; tpsBadge.classList.add("tps-badge","warn"); }
+  else                { tpsBadge.className = ""; tpsBadge.classList.add("tps-badge","bad"); }
+  // Simpler approach
+  tpsBadge.id = "tps-badge";
+  tpsBadge.className = tps >= 18 ? "good" : tps >= 12 ? "warn" : "bad";
+}
+
+function schedulePoll() {
+  if (pollTimer) clearInterval(pollTimer);
+  fetchPlayers();
+  pollTimer = setInterval(fetchPlayers, pollInterval);
+}
+
+// ════════════════════════════════════════════════════════════════════════
+//  Dimension filter
+// ════════════════════════════════════════════════════════════════════════
+function applyFilter() {
+  filteredPlayers = activeDim === "all"
+    ? players.slice()
+    : players.filter(p => p.dimension === activeDim);
+}
+
+document.getElementById("dim-tabs").addEventListener("click", e => {
+  const tab = e.target.closest(".dim-tab");
+  if (!tab) return;
+  document.querySelectorAll(".dim-tab").forEach(t => t.classList.remove("active"));
+  tab.classList.add("active");
+  activeDim = tab.dataset.dim;
+  applyFilter();
+  renderSidebar();
+  draw();
+});
+
+// ════════════════════════════════════════════════════════════════════════
+//  Sidebar
+// ════════════════════════════════════════════════════════════════════════
+const playerList  = document.getElementById("player-list");
+const emptyState  = document.getElementById("empty-state");
+
+function dimLabel(dim) {
+  if (!dim) return { text: "Unknown", cls: "dim-unknown" };
+  if (dim.includes("nether"))  return { text: "Nether",    cls: "dim-nether" };
+  if (dim.includes("the_end")) return { text: "The End",   cls: "dim-end" };
+  if (dim.includes("overworld")) return { text: "Overworld", cls: "dim-overworld" };
+  // Custom dimensions
+  const short = dim.split(":")[1]?.replace(/_/g, " ") ?? dim;
+  return { text: short, cls: "dim-unknown" };
+}
+
+function hpColor(hp, max) {
+  const pct = hp / max;
+  if (pct > 0.6) return "#34d399";
+  if (pct > 0.3) return "#fbbf24";
+  return "#f87171";
+}
+
+function renderSidebar() {
+  playerList.innerHTML = "";
+
+  if (filteredPlayers.length === 0) {
+    playerList.appendChild(emptyState);
+    emptyState.textContent = players.length === 0
+      ? "No players online"
+      : "No players in this dimension";
+    return;
+  }
+
+  filteredPlayers.forEach(p => {
+    const dl = dimLabel(p.dimension);
+    const hpPct = Math.round((p.health / p.maxHealth) * 100);
+    const color = playerColor(p.name);
+
+    const card = document.createElement("div");
+    card.className = "player-card" + (selectedPlayer === p.name ? " selected" : "");
+    card.innerHTML = `
+      <div class="pc-top">
+        <img class="pc-avatar" src="https://minotar.net/avatar/${encodeURIComponent(p.name)}/28"
+             onerror="this.style.background='${color}';this.src=''" alt="${p.name}" />
+        <span class="pc-name" style="color:${color}">${p.name}</span>
+        <span class="pc-dim ${dl.cls}">${dl.text}</span>
+      </div>
+      <div class="pc-coords">X ${Math.round(p.x)} &nbsp; Y ${Math.round(p.y)} &nbsp; Z ${Math.round(p.z)}</div>
+      <div class="hp-bar-wrap">
+        <div class="hp-bar" style="width:${hpPct}%;background:${hpColor(p.health,p.maxHealth)}"></div>
+      </div>
+      <div class="pc-gm">${p.gameMode} · ♥ ${p.health}/${p.maxHealth}</div>
+    `;
+    card.addEventListener("click", () => selectPlayer(p));
+    playerList.appendChild(card);
+  });
+}
+
+function selectPlayer(p) {
+  selectedPlayer = (selectedPlayer === p.name) ? null : p.name;
+  if (selectedPlayer) {
+    // Pan camera to selected player
+    cam.x = p.x;
+    cam.z = p.z;
+  }
+  renderSidebar();
+  draw();
+}
+
+// ════════════════════════════════════════════════════════════════════════
+//  Canvas rendering
+// ════════════════════════════════════════════════════════════════════════
+function resize() {
+  canvas.width  = wrap.clientWidth;
+  canvas.height = wrap.clientHeight;
+  draw();
+}
+
+function worldToCanvas(wx, wz) {
+  return {
+    cx: canvas.width  / 2 + (wx - cam.x) * cam.scale,
+    cy: canvas.height / 2 + (wz - cam.z) * cam.scale,
+  };
+}
+
+function canvasToWorld(cx, cy) {
+  return {
+    wx: (cx - canvas.width  / 2) / cam.scale + cam.x,
+    wz: (cy - canvas.height / 2) / cam.scale + cam.z,
+  };
+}
+
+function draw() {
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+
+  // Background
+  ctx.fillStyle = "#0b0e16";
+  ctx.fillRect(0, 0, W, H);
+
+  drawGrid(W, H);
+  drawOriginCross(W, H);
+  drawPlayers(W, H);
+}
+
+function drawGrid(W, H) {
+  // Pick a grid spacing that makes sense at current zoom
+  const worldSpacings = [1, 2, 5, 10, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096];
+  const minPxGap = 50;
+  let spacing = worldSpacings[worldSpacings.length - 1];
+  for (const s of worldSpacings) {
+    if (s * cam.scale >= minPxGap) { spacing = s; break; }
+  }
+
+  const { wx: x0, wz: z0 } = canvasToWorld(0, 0);
+  const { wx: x1, wz: z1 } = canvasToWorld(W, H);
+
+  const startX = Math.floor(x0 / spacing) * spacing;
+  const startZ = Math.floor(z0 / spacing) * spacing;
+
+  ctx.strokeStyle = "#1a1d2b";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let wx = startX; wx <= x1 + spacing; wx += spacing) {
+    const cx = worldToCanvas(wx, 0).cx;
+    ctx.moveTo(cx, 0); ctx.lineTo(cx, H);
+  }
+  for (let wz = startZ; wz <= z1 + spacing; wz += spacing) {
+    const cy = worldToCanvas(0, wz).cy;
+    ctx.moveTo(0, cy); ctx.lineTo(W, cy);
+  }
+  ctx.stroke();
+
+  // Grid labels
+  document.getElementById("grid-legend").textContent = `Grid: ${spacing.toLocaleString()} blocks`;
+}
+
+function drawOriginCross(W, H) {
+  const { cx, cy } = worldToCanvas(0, 0);
+  ctx.save();
+  ctx.strokeStyle = "#2e3248";
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  ctx.moveTo(cx, 0); ctx.lineTo(cx, H);
+  ctx.moveTo(0, cy); ctx.lineTo(W, cy);
+  ctx.stroke();
+  ctx.restore();
+
+  // 0,0 label
+  if (cx > 0 && cx < W && cy > 0 && cy < H) {
+    ctx.fillStyle = "#2e3248";
+    ctx.font = "10px 'Segoe UI', sans-serif";
+    ctx.fillText("0, 0", cx + 4, cy - 4);
+  }
+}
+
+function drawPlayers(W, H) {
+  filteredPlayers.forEach(p => {
+    const { cx, cy } = worldToCanvas(p.x, p.z);
+    const color = playerColor(p.name);
+    const r     = DOT_R;
+    const isSelected = selectedPlayer === p.name;
+
+    // Glow for selected
+    if (isSelected) {
+      ctx.save();
+      ctx.shadowColor = color;
+      ctx.shadowBlur  = 18;
+    }
+
+    // Direction indicator (yaw)
+    const yawRad = ((p.yaw % 360) + 360) * Math.PI / 180;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(yawRad);
+    ctx.fillStyle = color + "90";
+    ctx.beginPath();
+    ctx.moveTo(0, -(r + 8));
+    ctx.lineTo(4, -(r + 2));
+    ctx.lineTo(-4, -(r + 2));
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // Dot
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+
+    // Ring for selected
+    if (isSelected) {
+      ctx.strokeStyle = "#fff";
+      ctx.lineWidth   = 1.5;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // HP arc
+    const hpPct = p.health / p.maxHealth;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r + 3, -Math.PI / 2, -Math.PI / 2 + hpPct * 2 * Math.PI);
+    ctx.strokeStyle = hpColor(p.health, p.maxHealth);
+    ctx.lineWidth   = 2;
+    ctx.stroke();
+
+    // Name label
+    const labelSize = isSelected ? 13 : 11;
+    ctx.font = `${isSelected ? 600 : 400} ${labelSize}px 'Segoe UI', sans-serif`;
+    ctx.fillStyle = isSelected ? "#fff" : color;
+    ctx.textAlign = "center";
+    ctx.fillText(p.name, cx, cy - r - 8);
+
+    // Coord label (only when zoomed in enough)
+    if (cam.scale > 0.15) {
+      ctx.font = "10px 'Segoe UI', sans-serif";
+      ctx.fillStyle = "#7a80a0";
+      ctx.fillText(`${Math.round(p.x)}, ${Math.round(p.z)}`, cx, cy + r + 14);
+    }
+  });
+}
+
+function hpColor(hp, max) {
+  const pct = hp / max;
+  if (pct > 0.6) return "#34d399";
+  if (pct > 0.3) return "#fbbf24";
+  return "#f87171";
+}
+
+// ════════════════════════════════════════════════════════════════════════
+//  Mouse / touch interactions
+// ════════════════════════════════════════════════════════════════════════
+
+// Pan
+canvas.addEventListener("mousedown", e => {
+  drag.active = true;
+  drag.startX = e.clientX;
+  drag.startZ = e.clientY;
+  drag.camX0  = cam.x;
+  drag.camZ0  = cam.z;
+});
+window.addEventListener("mouseup",   () => { drag.active = false; });
+window.addEventListener("mousemove", e => {
+  if (!drag.active) {
+    checkHover(e);
+    return;
+  }
+  const dx = e.clientX - drag.startX;
+  const dy = e.clientY - drag.startZ;
+  cam.x = drag.camX0 - dx / cam.scale;
+  cam.z = drag.camZ0 - dy / cam.scale;
+  draw();
+});
+
+// Zoom
+canvas.addEventListener("wheel", e => {
+  e.preventDefault();
+  const factor = e.deltaY < 0 ? 1.12 : 0.88;
+  const rect   = canvas.getBoundingClientRect();
+  const mx = e.clientX - rect.left;
+  const my = e.clientY - rect.top;
+  const { wx, wz } = canvasToWorld(mx, my);
+  cam.scale = Math.max(SCALE_MIN, Math.min(SCALE_MAX, cam.scale * factor));
+  // Keep the world point under the mouse cursor stationary
+  cam.x = wx - (mx - canvas.width  / 2) / cam.scale;
+  cam.z = wz - (my - canvas.height / 2) / cam.scale;
+  draw();
+}, { passive: false });
+
+// Hover tooltip
+const tooltip  = document.getElementById("tooltip");
+const ttName   = document.getElementById("tt-name");
+const ttCoords = document.getElementById("tt-coords");
+const ttDim    = document.getElementById("tt-dim");
+const ttHp     = document.getElementById("tt-hp");
+
+function checkHover(e) {
+  const rect = canvas.getBoundingClientRect();
+  const mx = e.clientX - rect.left;
+  const my = e.clientY - rect.top;
+  let hit = null;
+  for (const p of filteredPlayers) {
+    const { cx, cy } = worldToCanvas(p.x, p.z);
+    if (Math.hypot(mx - cx, my - cy) < DOT_R + 4) { hit = p; break; }
+  }
+  if (hit) {
+    ttName.textContent   = hit.name;
+    ttCoords.textContent = `X ${Math.round(hit.x)}  Y ${Math.round(hit.y)}  Z ${Math.round(hit.z)}`;
+    ttDim.textContent    = hit.dimension;
+    ttHp.textContent     = `♥ ${hit.health} / ${hit.maxHealth}`;
+    tooltip.style.left = (e.clientX - rect.left + 12) + "px";
+    tooltip.style.top  = (e.clientY - rect.top  - 10) + "px";
+    tooltip.classList.add("visible");
+  } else {
+    tooltip.classList.remove("visible");
+  }
+}
+
+// Click on canvas dot → select player
+canvas.addEventListener("click", e => {
+  const rect = canvas.getBoundingClientRect();
+  const mx = e.clientX - rect.left;
+  const my = e.clientY - rect.top;
+  for (const p of filteredPlayers) {
+    const { cx, cy } = worldToCanvas(p.x, p.z);
+    if (Math.hypot(mx - cx, my - cy) < DOT_R + 4) {
+      selectPlayer(p);
+      return;
+    }
+  }
+  // Click on empty space → deselect
+  selectedPlayer = null;
+  renderSidebar();
+  draw();
+});
+
+// Controls
+document.getElementById("btn-zoom-in").addEventListener("click", () => {
+  cam.scale = Math.min(SCALE_MAX, cam.scale * 1.4); draw();
+});
+document.getElementById("btn-zoom-out").addEventListener("click", () => {
+  cam.scale = Math.max(SCALE_MIN, cam.scale / 1.4); draw();
+});
+document.getElementById("btn-reset").addEventListener("click", () => {
+  cam = { x: 0, z: 0, scale: 0.08 }; draw();
+});
+
+// Refresh interval
+document.getElementById("refresh-interval").addEventListener("change", e => {
+  pollInterval = parseInt(e.target.value, 10);
+  schedulePoll();
+});
+
+// Server URL change → restart polling
+document.getElementById("server-url").addEventListener("change", () => schedulePoll());
+
+// ════════════════════════════════════════════════════════════════════════
+//  Init
+// ════════════════════════════════════════════════════════════════════════
+window.addEventListener("resize", resize);
+resize();
+schedulePoll();
+</script>
+</body>
+</html>

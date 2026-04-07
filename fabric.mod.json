@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "playermap",
+  "version": "${version}",
+  "name": "Player Map",
+  "description": "Serves player positions via a built-in HTTP API for the live map page.",
+  "authors": [],
+  "contact": {},
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "com.playermap.mod.PlayerMapMod"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "~1.21.1",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}
